@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <title>Pose Estimation</title>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/pose-detection@2.1.3/dist/pose-detection.min.js"></script>
+</head>
+<body>
+  <h1>Pose Estimation (FastAPI + TensorFlow.js)</h1>
+  <button id="startBtn">Запустить камеру</button>
+  <video id="video" autoplay playsinline muted width="640" height="480"></video>
+  <canvas id="canvas" width="640" height="480"></canvas>
+  <p id="info">Ожидание...</p>
+  <script>
+    const video = document.getElementById("video");
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d");
+    const info = document.getElementById("info");
+    let detector = null, running = false, lastSent = 0;
+
+    async function loop() {
+      if (!running) return;
+      const poses = await detector.estimatePoses(video);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      if (poses.length > 0) {
+        const map = {};
+        for (const kp of poses[0].keypoints) {
+          map[kp.name] = kp;
+          if (kp.score > 0.3) {
+            ctx.beginPath();
+            ctx.arc(kp.x, kp.y, 4, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        const s = map["left_shoulder"], e = map["left_elbow"], w = map["left_wrist"];
+        if (s && e && w && Date.now() - lastSent > 500) {
+          lastSent = Date.now();
+          const res = await fetch("/api/v1/analyze-angle", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ point_a: s, point_b: e, point_c: w }),
+          });
+          if (res.ok) {
+            const data = await res.json();
+            info.textContent = `Угол: ${data.angle_degrees}° (${data.posture_status})`;
+          }
+        }
+      }
+      requestAnimationFrame(loop);
+    }
+
+    document.getElementById("startBtn").onclick = async () => {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+      video.srcObject = stream;
+      detector = await poseDetection.createDetector(
+        poseDetection.SupportedModels.MoveNet,
+        { modelType: poseDetection.movenet.modelType.SINGLEPOSE_LIGHTNING }
+      );
+      running = true;
+      loop();
+    };
+  </script>
+</body>
+</html>
